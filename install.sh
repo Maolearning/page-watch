@@ -38,12 +38,13 @@ download_file() {
 }
 
 apt-get update -y >/dev/null
-apt-get install -y python3 python3-venv python3-pip curl >/dev/null
+apt-get install -y python3 python3-venv python3-pip curl nginx >/dev/null
 
-mkdir -p "$INSTALL_DIR"
+mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/nginx"
 download_file "install.sh" "$INSTALL_DIR/install.sh"
 download_file "menu.py" "$INSTALL_DIR/menu.py"
 download_file "ws_server.py" "$INSTALL_DIR/ws_server.py"
+download_file "nginx/page-watch-ws.conf.template" "$INSTALL_DIR/nginx/page-watch-ws.conf.template"
 download_file "page-watch.service" "/etc/systemd/system/page-watch.service"
 download_file "page-watch-ws.service" "/etc/systemd/system/page-watch-ws.service"
 
@@ -62,8 +63,8 @@ chmod +x /usr/local/bin/pw
 systemctl daemon-reload
 systemctl enable page-watch.service >/dev/null 2>&1 || true
 systemctl enable page-watch-ws.service >/dev/null 2>&1 || true
+systemctl enable nginx >/dev/null 2>&1 || true
 
-# 若服务已在运行，更新后自动重启以加载新代码（保留 config.json 与 state.json）
 if systemctl is-active --quiet page-watch-ws.service; then
   systemctl restart page-watch-ws.service
 fi
