@@ -1,7 +1,5 @@
-### `README.md`
-
-```markdown
 # Page Watch (`pw`)
+---
 
 > Zero-browser webpage notice & update monitor with an interactive terminal menu (`pw`) and webhook push support.  
 > 无需常开浏览器网页的网页通知变动监控工具，提供交互式终端菜单（`pw`）与 Webhook 推送。
@@ -28,8 +26,7 @@ Browser extensions that check pages require keeping a browser tab open, while po
 Run on your Linux VPS (replace `YOUR_USER/page-watch` with your repository path):
 
 ```bash
-curl -fsSL [https://raw.githubusercontent.com/YOUR_USER/page-watch/main/install.sh](https://raw.githubusercontent.com/YOUR_USER/page-watch/main/install.sh) | bash
-
+curl -fsSL https://raw.githubusercontent.com/YOUR_USER/page-watch/main/install.sh | bash
 ```
 
 ---
@@ -59,19 +56,18 @@ After installation, run `pw` anywhere in the terminal to open the interactive co
   7. 立即测试抓取一次
   0. 退出菜单
 =============================================
-
 ```
 
 ### Recommended Workflow / 推荐操作步骤
 
-1. Run `pw` and choose **`1`** to set the target notice URL and check interval (recommended: `300`–`1800` seconds).
-输入 `pw`，选 **`1`** 填入目标通知网页地址与检测间隔（建议 `300`～`1800` 秒）。
-2. Choose **`2`** to set your Webhook URL (optional; leave blank to log locally only).
-选 **`2`** 填入 Webhook 推送地址（可选；留空则仅输出本地日志）。
-3. Choose **`7`** to run a single fetch test and verify that target notices are extracted cleanly.
-选 **`7`** 执行一次抓取测试，确认能正常提取目标通知内容。
-4. Choose **`4`** to start and enable the background `systemd` service.
-选 **`4`** 启动并启用 `systemd` 后台常驻服务。
+1. Run `pw` and choose **`1`** to set the target notice URL and check interval (recommended: `300`–`1800` seconds).  
+   输入 `pw`，选 **`1`** 填入目标通知网页地址与检测间隔（建议 `300`～`1800` 秒）。
+2. Choose **`2`** to set your Webhook URL (optional; leave blank to log locally only).  
+   选 **`2`** 填入 Webhook 推送地址（可选；留空则仅输出本地日志）。
+3. Choose **`7`** to run a single fetch test and verify that target notices are extracted cleanly.  
+   选 **`7`** 执行一次抓取测试，确认能正常提取目标通知内容。
+4. Choose **`4`** to start and enable the background `systemd` service.  
+   选 **`4`** 启动并启用 `systemd` 后台常驻服务。
 
 ---
 
@@ -89,23 +85,22 @@ When new items are detected, `Page Watch` sends a `POST` request with JSON to `w
     {
       "id": "9f86d081884c7d65",
       "title": "Example Notice Title",
-      "url": "[https://example.com/notices/1](https://example.com/notices/1)"
+      "url": "https://example.com/notices/1"
     }
   ]
 }
-
 ```
 
 ---
 
 ## Practical Notes / 使用说明
 
-* **Anti-scraping & rate limits / 反爬与频率：** Start with moderate intervals (`600s`+) and random jitter to reduce risk of `403` / `429` or CAPTCHA challenges.
-建议从较温和的间隔（如 `600` 秒以上）配合随机抖动起步，降低触发 `403`、`429` 或验证码拦截的概率。
-* **Dynamic / SPA pages / 前端动态渲染页：** If static HTML lacks notice items, inspect the page's XHR/JSON API or adjust the CSS selector in menu option **`3`**.
-若静态 HTML 中没有目标通知内容，可在浏览器开发者工具中查看后台接口，或在菜单 **`3`** 中指定更精准的 CSS 选择器。
-* **Data files / 运行目录：** Configuration (`config.json`) and snapshot state (`state.json`) are stored under `/opt/page-watch`.
-配置文件 `config.json` 与历史快照 `state.json` 保存在 `/opt/page-watch` 目录中。
+* **Anti-scraping & rate limits / 反爬与频率：** Start with moderate intervals (`600s`+) and random jitter to reduce risk of `403` / `429` or CAPTCHA challenges.  
+  建议从较温和的间隔（如 `600` 秒以上）配合随机抖动起步，降低触发 `403`、`429` 或验证码拦截的概率。
+* **Dynamic / SPA pages / 前端动态渲染页：** If static HTML lacks notice items, inspect the page's XHR/JSON API or adjust the CSS selector in menu option **`3`**.  
+  若静态 HTML 中没有目标通知内容，可在浏览器开发者工具中查看后台接口，或在菜单 **`3`** 中指定更精准的 CSS 选择器。
+* **Data files / 运行目录：** Configuration (`config.json`) and snapshot state (`state.json`) are stored under `/opt/page-watch`.  
+  配置文件 `config.json` 与历史快照 `state.json` 保存在 `/opt/page-watch` 目录中。
 
 ---
 
@@ -117,13 +112,8 @@ When new items are detected, `Page Watch` sends a `POST` request with JSON to `w
 ├── menu.py             # Interactive CLI menu + daemon watcher / 交互菜单与后台检测主程序
 ├── page-watch.service  # systemd unit definition / systemd 后台服务配置
 └── README.md           # Bilingual documentation / 中英文说明文档
-
 ```
 
 ## License / 开源协议
 
 MIT License
-
-```
-
-```
