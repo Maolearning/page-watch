@@ -1,5 +1,4 @@
 # Page Watch (`pw`)
----
 
 > Zero-browser webpage notice & update monitor with an interactive terminal menu (`pw`) and webhook push support.  
 > 无需常开浏览器网页的网页通知变动监控工具，提供交互式终端菜单（`pw`）与 Webhook 推送。
