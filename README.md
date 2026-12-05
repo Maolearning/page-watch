@@ -1,115 +1,64 @@
-# Page Watch (`pw`)
+# Page Watch
 
-> Zero-browser webpage notice & update monitor with an interactive terminal menu (`pw`) and webhook push support.  
-> 无需常开浏览器网页的网页通知变动监控工具，提供交互式终端菜单（`pw`）与 Webhook 推送。
+一套自托管在 VPS 上的网页通知增量监控与 WebSocket 主动推送系统，无需在服务端常驻浏览器，配合 `pw` 交互菜单完成配置、服务守护、Nginx 反向代理与一键更新。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-green.svg)](https://www.python.org/)
-[![Platform: Linux systemd](https://img.shields.io/badge/Platform-Linux%20%7C%20systemd-orange.svg)](https://systemd.io/)
+## 架构概览
 
----
+系统采用双服务分离设计，避免网页抓取阻塞客户端推送连接：
 
-## Why Page Watch? / 为什么使用？
+- **`page-watch.service`（定时增量检测服务）**：按设定的间隔与随机抖动抓取目标网页，提取条目并生成唯一标识，与本地 `state.json` 比对后仅将新增/变动条目通过 Webhook 推给推送网关。
+- **`page-watch-ws.service`（WebSocket 推送网关）**：监听本地 `127.0.0.1:8765`，接收带 Token 的 `POST /webhook` 事件，写入历史记录缓存（`push_history.json`），并通过 `/ws` 向已连接客户端实时广播；支持 `/health` 健康检查与 `/api/history` 历史查询。
+- **`pw`（交互式管理菜单）**：在终端中管理监控网址、检测间隔、Webhook 地址、密钥轮换、CSS 选择器、双服务启停、实时日志、单次抓取测试、Nginx 反代生成及仓库更新。
 
-**Page Watch** runs continuously on a Linux VPS via `systemd`, tracks content changes without requiring an RSS feed, and sends structured JSON payloads to your webhook (such as your own backend or Android app notification bridge).
-
-**Page Watch** 通过 `systemd` 在 Linux VPS 上常驻检测无 RSS 通知页，发现变动后将结构化 JSON 推送到你的 Webhook（例如自建后端或安卓 App 通知服务）。
-
----
-
-## Quick Install / 一键安装
-
-Run on your Linux VPS (replace `YOUR_USER/page-watch` with your repository path):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh | bash
-```
-
----
-
-## Interactive Menu (`pw`) / 傻瓜式终端菜单
-
-After installation, run `pw` anywhere in the terminal to open the interactive control panel—no manual config editing required:
-
-安装完成后，在终端任意目录输入 `pw` 即可打开交互式菜单，按数字选择即可完成配置与启停，无需手动改文件：
-
-```text
-=============================================
-        网页通知监控工具 (Page Watch)
-=============================================
-  监控网址 : 未设置
-  推送地址 : 未设置
-  检测间隔 : 600 秒
-  提取规则 : 自动提取正文
-  服务状态 : 已停止 (inactive)
----------------------------------------------
-  1. 设定监控网址与检测间隔
-  2. 设定推送回调地址 (Webhook)
-  3. 设定提取规则 (CSS 选择器，可选)
-  4. 启动 / 重启 后台监控服务
-  5. 停止 后台监控服务
-  6. 查看实时检测日志 (Ctrl+C 退出日志)
-  7. 立即测试抓取一次
-  0. 退出菜单
-=============================================
-```
-
-### Recommended Workflow / 推荐操作步骤
-
-1. Run `pw` and choose **`1`** to set the target notice URL and check interval (recommended: `300`–`1800` seconds).  
-   输入 `pw`，选 **`1`** 填入目标通知网页地址与检测间隔（建议 `300`～`1800` 秒）。
-2. Choose **`2`** to set your Webhook URL (optional; leave blank to log locally only).  
-   选 **`2`** 填入 Webhook 推送地址（可选；留空则仅输出本地日志）。
-3. Choose **`7`** to run a single fetch test and verify that target notices are extracted cleanly.  
-   选 **`7`** 执行一次抓取测试，确认能正常提取目标通知内容。
-4. Choose **`4`** to start and enable the background `systemd` service.  
-   选 **`4`** 启动并启用 `systemd` 后台常驻服务。
-
----
-
-## Webhook Payload / 推送数据结构
-
-When new items are detected, `Page Watch` sends a `POST` request with JSON to `webhook_url`:
-
-检测到新条目时，会向 `webhook_url` 发送如下结构的 JSON `POST` 请求：
-
-```json
-{
-  "time": "2026-12-05 10:00:00",
-  "count": 1,
-  "items": [
-    {
-      "id": "9f86d081884c7d65",
-      "title": "Example Notice Title",
-      "url": "https://example.com/notices/1"
-    }
-  ]
-}
-```
-
----
-
-## Practical Notes / 使用说明
-
-* **Anti-scraping & rate limits / 反爬与频率：** Start with moderate intervals (`600s`+) and random jitter to reduce risk of `403` / `429` or CAPTCHA challenges.  
-  建议从较温和的间隔（如 `600` 秒以上）配合随机抖动起步，降低触发 `403`、`429` 或验证码拦截的概率。
-* **Dynamic / SPA pages / 前端动态渲染页：** If static HTML lacks notice items, inspect the page's XHR/JSON API or adjust the CSS selector in menu option **`3`**.  
-  若静态 HTML 中没有目标通知内容，可在浏览器开发者工具中查看后台接口，或在菜单 **`3`** 中指定更精准的 CSS 选择器。
-* **Data files / 运行目录：** Configuration (`config.json`) and snapshot state (`state.json`) are stored under `/opt/page-watch`.  
-  配置文件 `config.json` 与历史快照 `state.json` 保存在 `/opt/page-watch` 目录中。
-
----
-
-## Repository Structure / 目录结构
+## 仓库目录结构
 
 ```text
 .
-├── install.sh          # One-line installer & `pw` command setup / 一键安装脚本与 `pw` 命令注册
-├── menu.py             # Interactive CLI menu + daemon watcher / 交互菜单与后台检测主程序
-├── page-watch.service  # systemd unit definition / systemd 后台服务配置
-└── README.md           # Bilingual documentation / 中英文说明文档
+├── install.sh                       # 一键安装与增量更新脚本
+├── menu.py                          # 交互菜单（pw）与增量抓取守护逻辑
+├── ws_server.py                     # FastAPI + WebSocket 推送网关
+├── page-watch.service               # 网页监控 systemd 服务单元
+├── page-watch-ws.service            # WebSocket 网关 systemd 服务单元
+├── nginx/
+│   └── page-watch-ws.conf.template  # Nginx WebSocket 反向代理模板
+└── README.md
 ```
 
-## License / 开源协议
+## 快速部署与更新
 
-MIT License
+在 VPS 终端执行以下命令拉取并运行 `install.sh`（更新时会自动保留 `/opt/page-watch/config.json` 与 `state.json`）：
+
+```bash
+bash -c '
+for u in \
+  "https://gh-proxy.com/https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh" \
+  "https://github.akams.cn/https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh" \
+  "https://ghproxy.homeboyc.cn/https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh" \
+  "https://ghproxy.net/https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh" \
+  "https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh"; do
+  echo "尝试拉取安装脚本: $u"
+  if curl -fsSL --connect-timeout 8 --max-time 25 "$u" -o /tmp/pw_install.sh; then
+    bash /tmp/pw_install.sh
+    exit 0
+  fi
+done
+echo "所有地址均拉取失败，请检查网络或更换可用代理前缀" >&2
+exit 1
+'
+```
+
+安装完成后，直接在终端输入 `pw` 即可打开交互菜单。
+
+## 域名反代与 WSS 配置
+
+1. **DNS 解析**：在域名管理面板中添加一条指向 VPS 公网 IP 的 `A` 记录，申请证书阶段建议保持“仅 DNS”。
+2. **防火墙放行**：确保 VPS 防火墙/安全组放行 `80` 和 `443` 端口；`ws_server.py` 默认绑定 `127.0.0.1:8765`，由 Nginx 统一对外提供 HTTPS/WSS 入口。
+3. **应用 Nginx 配置**：在 `pw` 菜单中选择对应选项填入域名并生成 `/etc/nginx/conf.d/page-watch-ws.conf`，自动完成 `nginx -t` 校验与重载。
+4. **签发 HTTPS 证书**：安装并使用 Certbot 为域名配置 TLS 证书，之后客户端即可通过 `wss://<你的域名>/ws?token=<WS鉴权码>` 连接。
+
+## 客户端接入说明
+
+- **健康检查**：`GET https://<你的域名>/health`
+- **历史记录**：`GET https://<你的域名>/api/history?token=<WS鉴权码>`
+- **实时推送连接**：`WS/WSS https://<你的域名>/ws?token=<WS鉴权码>`（发送 `ping` 可收到 `pong` 心跳响应）
+- **推送事件格式**：当检测到新条目时，网关会向已连接的客户端广播 JSON 消息，结构包含 `type`、`received_at`、`time`、`count` 与 `items`（每项含 `id`、`title`、`url`）。
