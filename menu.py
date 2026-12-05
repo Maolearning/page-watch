@@ -1,0 +1,280 @@
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+from datetime import datetime
+from typing import Dict, List
+
+import requests
+from bs4 import BeautifulSoup
+
+BASE_DIR = "/opt/page-watch"
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+STATE_PATH = os.path.join(BASE_DIR, "state.json")
+SERVICE_NAME = "page-watch.service"
+
+DEFAULT_CONFIG = {
+    "url": "",
+    "interval_seconds": 600,
+    "jitter_seconds": 30,
+    "selector": "",
+    "webhook_url": "",
+}
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
+
+
+def ensure_dirs() -> None:
+    os.makedirs(BASE_DIR, exist_ok=True)
+    if not os.path.exists(CONFIG_PATH):
+        save_config(DEFAULT_CONFIG.copy())
+
+
+def load_config() -> dict:
+    ensure_dirs()
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    merged = DEFAULT_CONFIG.copy()
+    merged.update(data)
+    return merged
+
+
+def save_config(cfg: dict) -> None:
+    os.makedirs(BASE_DIR, exist_ok=True)
+    tmp = f"{CONFIG_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def fetch_html(url: str) -> str:
+    resp = requests.get(url, headers=HEADERS, timeout=15)
+    resp.raise_for_status()
+    resp.encoding = resp.apparent_encoding or "utf-8"
+    return resp.text
+
+
+def parse_items(html: str, url: str, selector: str) -> List[Dict[str, str]]:
+    soup = BeautifulSoup(html, "html.parser")
+    items: List[Dict[str, str]] = []
+
+    if selector:
+        for node in soup.select(selector):
+            title = " ".join(node.get_text(" ", strip=True).split())
+            link = node.find("a", href=True)
+            href = link["href"].strip() if link else url
+            if title:
+                item_id = hashlib.sha256(f"{title}|{href}".encode("utf-8")).hexdigest()[:16]
+                items.append({"id": item_id, "title": title, "url": href})
+        return items
+
+    for tag in soup(["script", "style", "noscript", "header", "footer", "nav", "aside"]):
+        tag.decompose()
+
+    for line in soup.get_text("\n").splitlines():
+        clean = " ".join(line.split())
+        if len(clean) >= 4:
+            item_id = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
+            items.append({"id": item_id, "title": clean, "url": url})
+
+    return items
+
+
+def load_seen_items() -> List[Dict[str, str]]:
+    if not os.path.exists(STATE_PATH):
+        return []
+    try:
+        with open(STATE_PATH, "r", encoding="utf-8") as f:
+            return json.load(f).get("seen_items", [])
+    except Exception:
+        return []
+
+
+def save_seen_items(items: List[Dict[str, str]]) -> None:
+    tmp = f"{STATE_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"seen_items": items[:200]}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, STATE_PATH)
+
+
+def send_webhook(webhook_url: str, new_items: List[Dict[str, str]]) -> None:
+    if not webhook_url:
+        return
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        requests.post(
+            webhook_url,
+            json={"time": now, "count": len(new_items), "items": new_items},
+            timeout=10,
+        )
+    except Exception as e:
+        print(f"[{now}] Webhook 推送失败: {e}", flush=True)
+
+
+def check_once(cfg: dict, verbose_empty: bool = True) -> None:
+    url = cfg.get("url", "").strip()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if not url:
+        if verbose_empty:
+            print(f"[{now}] 尚未设定监控网址，请先运行 pw 在菜单中选择 1 进行设置。", flush=True)
+        return
+
+    selector = cfg.get("selector", "").strip()
+    webhook_url = cfg.get("webhook_url", "").strip()
+
+    try:
+        html = fetch_html(url)
+        current = parse_items(html, url, selector)
+        seen = load_seen_items()
+        seen_ids = {x["id"] for x in seen}
+
+        if not seen_ids:
+            save_seen_items(current)
+            print(f"[{now}] 已建立初始基准（共 {len(current)} 条）", flush=True)
+        else:
+            diff = [x for x in current if x["id"] not in seen_ids]
+            if diff:
+                print(f"[{now}] 发现 {len(diff)} 条新变动：", flush=True)
+                for item in diff:
+                    print(f"  - {item['title']} ({item['url']})", flush=True)
+                send_webhook(webhook_url, diff)
+                merged = {x["id"]: x for x in (diff + seen)}
+                save_seen_items(list(merged.values()))
+            else:
+                print(f"[{now}] 无变动（当前提取 {len(current)} 条）", flush=True)
+    except Exception as e:
+        print(f"[{now}] 检测失败: {e}", flush=True)
+
+
+def daemon_loop() -> None:
+    while True:
+        cfg = load_config()
+        check_once(cfg, verbose_empty=True)
+        interval = max(15, int(cfg.get("interval_seconds", 600)))
+        jitter = max(0, int(cfg.get("jitter_seconds", 30)))
+        time.sleep(interval + random.uniform(0, jitter))
+
+
+def get_service_status() -> str:
+    res = subprocess.run(
+        ["systemctl", "is-active", SERVICE_NAME],
+        capture_output=True,
+        text=True,
+    )
+    status = res.stdout.strip()
+    if status == "active":
+        return "运行中 (active)"
+    if status == "inactive":
+        return "已停止 (inactive)"
+    return status or "未知"
+
+
+def pause() -> None:
+    input("\n按回车键返回菜单...")
+
+
+def interactive_menu() -> None:
+    while True:
+        cfg = load_config()
+        os.system("clear")
+        url_display = cfg["url"] if cfg["url"] else "未设置"
+        hook_display = cfg["webhook_url"] if cfg["webhook_url"] else "未设置"
+        sel_display = cfg["selector"] if cfg["selector"] else "自动提取正文"
+
+        print("=" * 45)
+        print("        网页通知监控工具 (Page Watch)")
+        print("=" * 45)
+        print(f"  监控网址 : {url_display}")
+        print(f"  推送地址 : {hook_display}")
+        print(f"  检测间隔 : {cfg['interval_seconds']} 秒")
+        print(f"  提取规则 : {sel_display}")
+        print(f"  服务状态 : {get_service_status()}")
+        print("-" * 45)
+        print("  1. 设定监控网址与检测间隔")
+        print("  2. 设定推送回调地址 (Webhook)")
+        print("  3. 设定提取规则 (CSS 选择器，可选)")
+        print("  4. 启动 / 重启 后台监控服务")
+        print("  5. 停止 后台监控服务")
+        print("  6. 查看实时检测日志 (Ctrl+C 退出日志)")
+        print("  7. 立即测试抓取一次")
+        print("  0. 退出菜单")
+        print("=" * 45)
+
+        choice = input("请输入选项 [0-7]: ").strip()
+
+        if choice == "1":
+            new_url = input("请输入要监控的完整网址 (https://...): ").strip()
+            if new_url:
+                cfg["url"] = new_url
+            sec_raw = input(f"请输入检测间隔秒数 [当前 {cfg['interval_seconds']}，建议 300~1800]: ").strip()
+            if sec_raw.isdigit() and int(sec_raw) >= 15:
+                cfg["interval_seconds"] = int(sec_raw)
+            save_config(cfg)
+            print("已保存！如需生效，请在菜单选 4 重启服务。")
+            pause()
+
+        elif choice == "2":
+            print("留空表示不发 Webhook，仅记录日志。")
+            hook = input("请输入推送接口地址 (Webhook URL): ").strip()
+            cfg["webhook_url"] = hook
+            save_config(cfg)
+            print("已保存推送地址！")
+            pause()
+
+        elif choice == "3":
+            print("留空则自动清洗页面提取正文；如只想盯某块列表，可填 CSS 选择器（如 ul.notice-list li）。")
+            sel = input("请输入 CSS 选择器: ").strip()
+            cfg["selector"] = sel
+            save_config(cfg)
+            print("已保存提取规则！")
+            pause()
+
+        elif choice == "4":
+            if not cfg["url"]:
+                print("请先选 1 设定监控网址，再启动服务！")
+            else:
+                subprocess.run(["systemctl", "enable", SERVICE_NAME], check=False)
+                subprocess.run(["systemctl", "restart", SERVICE_NAME], check=False)
+                print("后台监控服务已启动/重启！")
+            pause()
+
+        elif choice == "5":
+            subprocess.run(["systemctl", "stop", SERVICE_NAME], check=False)
+            print("后台监控服务已停止。")
+            pause()
+
+        elif choice == "6":
+            print("正在输出日志，按 Ctrl+C 返回菜单...\n")
+            try:
+                subprocess.run(["journalctl", "-u", SERVICE_NAME, "-n", "30", "-f"], check=False)
+            except KeyboardInterrupt:
+                pass
+
+        elif choice == "7":
+            print("正在执行单次抓取测试...\n")
+            check_once(cfg, verbose_empty=True)
+            pause()
+
+        elif choice == "0":
+            break
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--daemon":
+        daemon_loop()
+    else:
+        interactive_menu()
