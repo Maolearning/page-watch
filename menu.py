@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import random
+import secrets
 import subprocess
 import sys
 import time
@@ -14,14 +15,20 @@ from bs4 import BeautifulSoup
 BASE_DIR = "/opt/page-watch"
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
-SERVICE_NAME = "page-watch.service"
+WATCH_SERVICE = "page-watch.service"
+WS_SERVICE = "page-watch-ws.service"
+INSTALL_SCRIPT_PATH = "/opt/page-watch/install.sh"
 
 DEFAULT_CONFIG = {
     "url": "",
     "interval_seconds": 600,
     "jitter_seconds": 30,
     "selector": "",
-    "webhook_url": "",
+    "webhook_url": "http://127.0.0.1:8765/webhook",
+    "webhook_token": "",
+    "ws_token": "",
+    "ws_host": "0.0.0.0",
+    "ws_port": 8765,
 }
 
 HEADERS = {
@@ -38,7 +45,10 @@ HEADERS = {
 def ensure_dirs() -> None:
     os.makedirs(BASE_DIR, exist_ok=True)
     if not os.path.exists(CONFIG_PATH):
-        save_config(DEFAULT_CONFIG.copy())
+        cfg = DEFAULT_CONFIG.copy()
+        cfg["webhook_token"] = secrets.token_hex(16)
+        cfg["ws_token"] = secrets.token_hex(16)
+        save_config(cfg)
 
 
 def load_config() -> dict:
@@ -50,6 +60,15 @@ def load_config() -> dict:
         data = {}
     merged = DEFAULT_CONFIG.copy()
     merged.update(data)
+    changed = False
+    if not merged.get("webhook_token"):
+        merged["webhook_token"] = secrets.token_hex(16)
+        changed = True
+    if not merged.get("ws_token"):
+        merged["ws_token"] = secrets.token_hex(16)
+        changed = True
+    if changed:
+        save_config(merged)
     return merged
 
 
@@ -111,30 +130,36 @@ def save_seen_items(items: List[Dict[str, str]]) -> None:
     os.replace(tmp, STATE_PATH)
 
 
-def send_webhook(webhook_url: str, new_items: List[Dict[str, str]]) -> None:
+def send_webhook(cfg: dict, new_items: List[Dict[str, str]]) -> None:
+    webhook_url = str(cfg.get("webhook_url", "")).strip()
     if not webhook_url:
         return
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    headers = {"Content-Type": "application/json"}
+    token = str(cfg.get("webhook_token", "")).strip()
+    if token:
+        headers["X-Watch-Token"] = token
     try:
-        requests.post(
+        resp = requests.post(
             webhook_url,
             json={"time": now, "count": len(new_items), "items": new_items},
+            headers=headers,
             timeout=10,
         )
+        resp.raise_for_status()
     except Exception as e:
         print(f"[{now}] Webhook 推送失败: {e}", flush=True)
 
 
 def check_once(cfg: dict, verbose_empty: bool = True) -> None:
-    url = cfg.get("url", "").strip()
+    url = str(cfg.get("url", "")).strip()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if not url:
         if verbose_empty:
-            print(f"[{now}] 尚未设定监控网址，请先运行 pw 在菜单中选择 1 进行设置。", flush=True)
+            print(f"[{now}] 尚未设定监控网址，请先在菜单中选择 1 进行设置。", flush=True)
         return
 
-    selector = cfg.get("selector", "").strip()
-    webhook_url = cfg.get("webhook_url", "").strip()
+    selector = str(cfg.get("selector", "")).strip()
 
     try:
         html = fetch_html(url)
@@ -151,7 +176,7 @@ def check_once(cfg: dict, verbose_empty: bool = True) -> None:
                 print(f"[{now}] 发现 {len(diff)} 条新变动：", flush=True)
                 for item in diff:
                     print(f"  - {item['title']} ({item['url']})", flush=True)
-                send_webhook(webhook_url, diff)
+                send_webhook(cfg, diff)
                 merged = {x["id"]: x for x in (diff + seen)}
                 save_seen_items(list(merged.values()))
             else:
@@ -169,9 +194,9 @@ def daemon_loop() -> None:
         time.sleep(interval + random.uniform(0, jitter))
 
 
-def get_service_status() -> str:
+def get_service_status(service_name: str) -> str:
     res = subprocess.run(
-        ["systemctl", "is-active", SERVICE_NAME],
+        ["systemctl", "is-active", service_name],
         capture_output=True,
         text=True,
     )
@@ -195,26 +220,30 @@ def interactive_menu() -> None:
         hook_display = cfg["webhook_url"] if cfg["webhook_url"] else "未设置"
         sel_display = cfg["selector"] if cfg["selector"] else "自动提取正文"
 
-        print("=" * 45)
-        print("        网页通知监控工具 (Page Watch)")
-        print("=" * 45)
-        print(f"  监控网址 : {url_display}")
-        print(f"  推送地址 : {hook_display}")
-        print(f"  检测间隔 : {cfg['interval_seconds']} 秒")
-        print(f"  提取规则 : {sel_display}")
-        print(f"  服务状态 : {get_service_status()}")
-        print("-" * 45)
+        print("=" * 50)
+        print("         网页通知监控与推送面板 (Page Watch)")
+        print("=" * 50)
+        print(f"  监控网址   : {url_display}")
+        print(f"  推送地址   : {hook_display}")
+        print(f"  检测间隔   : {cfg['interval_seconds']} 秒")
+        print(f"  提取规则   : {sel_display}")
+        print(f"  WebSocket  : {cfg['ws_host']}:{cfg['ws_port']} (/ws)")
+        print(f"  WS 鉴权码  : {cfg['ws_token']}")
+        print(f"  检测服务   : {get_service_status(WATCH_SERVICE)}")
+        print(f"  推送服务   : {get_service_status(WS_SERVICE)}")
+        print("-" * 50)
         print("  1. 设定监控网址与检测间隔")
-        print("  2. 设定推送回调地址 (Webhook)")
+        print("  2. 设定推送回调地址 (Webhook) 与重置密钥")
         print("  3. 设定提取规则 (CSS 选择器，可选)")
-        print("  4. 启动 / 重启 后台监控服务")
-        print("  5. 停止 后台监控服务")
-        print("  6. 查看实时检测日志 (Ctrl+C 退出日志)")
+        print("  4. 启动 / 重启 监控与推送双服务")
+        print("  5. 停止 监控与推送双服务")
+        print("  6. 查看实时检测/推送日志 (Ctrl+C 返回)")
         print("  7. 立即测试抓取一次")
+        print("  8. 从 GitHub 更新仓库脚本并重启服务")
         print("  0. 退出菜单")
-        print("=" * 45)
+        print("=" * 50)
 
-        choice = input("请输入选项 [0-7]: ").strip()
+        choice = input("请输入选项 [0-8]: ").strip()
 
         if choice == "1":
             new_url = input("请输入要监控的完整网址 (https://...): ").strip()
@@ -228,11 +257,17 @@ def interactive_menu() -> None:
             pause()
 
         elif choice == "2":
-            print("留空表示不发 Webhook，仅记录日志。")
-            hook = input("请输入推送接口地址 (Webhook URL): ").strip()
-            cfg["webhook_url"] = hook
+            print(f"当前 Webhook 地址: {cfg['webhook_url']}")
+            hook = input("输入新的推送接口地址（直接回车保留当前）: ").strip()
+            if hook:
+                cfg["webhook_url"] = hook
+            rotate = input("是否重新生成 Webhook/WS 安全密钥？[y/N]: ").strip().lower()
+            if rotate == "y":
+                cfg["webhook_token"] = secrets.token_hex(16)
+                cfg["ws_token"] = secrets.token_hex(16)
+                print("已生成新的安全密钥！")
             save_config(cfg)
-            print("已保存推送地址！")
+            print("配置已保存！")
             pause()
 
         elif choice == "3":
@@ -247,26 +282,40 @@ def interactive_menu() -> None:
             if not cfg["url"]:
                 print("请先选 1 设定监控网址，再启动服务！")
             else:
-                subprocess.run(["systemctl", "enable", SERVICE_NAME], check=False)
-                subprocess.run(["systemctl", "restart", SERVICE_NAME], check=False)
-                print("后台监控服务已启动/重启！")
+                subprocess.run(["systemctl", "enable", WS_SERVICE], check=False)
+                subprocess.run(["systemctl", "restart", WS_SERVICE], check=False)
+                subprocess.run(["systemctl", "enable", WATCH_SERVICE], check=False)
+                subprocess.run(["systemctl", "restart", WATCH_SERVICE], check=False)
+                print("监控与推送双服务已启动/重启！")
             pause()
 
         elif choice == "5":
-            subprocess.run(["systemctl", "stop", SERVICE_NAME], check=False)
-            print("后台监控服务已停止。")
+            subprocess.run(["systemctl", "stop", WATCH_SERVICE], check=False)
+            subprocess.run(["systemctl", "stop", WS_SERVICE], check=False)
+            print("监控与推送双服务已停止。")
             pause()
 
         elif choice == "6":
-            print("正在输出日志，按 Ctrl+C 返回菜单...\n")
+            print("正在输出实时日志，按 Ctrl+C 返回菜单...\n")
             try:
-                subprocess.run(["journalctl", "-u", SERVICE_NAME, "-n", "30", "-f"], check=False)
+                subprocess.run(
+                    ["journalctl", "-u", WATCH_SERVICE, "-u", WS_SERVICE, "-n", "30", "-f"],
+                    check=False,
+                )
             except KeyboardInterrupt:
                 pass
 
         elif choice == "7":
             print("正在执行单次抓取测试...\n")
             check_once(cfg, verbose_empty=True)
+            pause()
+
+        elif choice == "8":
+            if os.path.exists(INSTALL_SCRIPT_PATH):
+                print("正在执行更新脚本...\n")
+                subprocess.run(["bash", INSTALL_SCRIPT_PATH], check=False)
+            else:
+                print("未找到本地更新脚本，请重新运行安装命令拉取最新 install.sh。")
             pause()
 
         elif choice == "0":
