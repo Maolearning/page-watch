@@ -11,16 +11,13 @@
 
 ## Why Page Watch? / 为什么使用？
 
-Browser extensions that check pages require keeping a browser tab open, while polling directly from a phone can be delayed by background power limits. **Page Watch** runs continuously on a Linux VPS via `systemd`, tracks content changes without requiring an RSS feed, and sends structured JSON payloads to your webhook (such as your own backend or Android app notification bridge).
+**Page Watch** runs continuously on a Linux VPS via `systemd`, tracks content changes without requiring an RSS feed, and sends structured JSON payloads to your webhook (such as your own backend or Android app notification bridge).
 
-依赖浏览器插件需要保持网页常开，而手机端后台定时抓取容易受系统省电策略限制。**Page Watch** 通过 `systemd` 在 Linux VPS 上常驻检测无 RSS 通知页，发现变动后将结构化 JSON 推送到你的 Webhook（例如自建后端或安卓 App 通知服务）。
+**Page Watch** 通过 `systemd` 在 Linux VPS 上常驻检测无 RSS 通知页，发现变动后将结构化 JSON 推送到你的 Webhook（例如自建后端或安卓 App 通知服务）。
 
 ---
 
 ## Quick Install / 一键安装
-
-> **Note:** This repository must be **Public** so `curl` can fetch the installer and scripts directly without authentication.  
-> **注意：** 仓库需设为 **公开（Public）**，`curl` 才能免鉴权直接下载安装脚本与代码。
 
 Run on your Linux VPS (replace `YOUR_USER/page-watch` with your repository path):
 
