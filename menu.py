@@ -15,6 +15,8 @@ from bs4 import BeautifulSoup
 BASE_DIR = "/opt/page-watch"
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
+NGINX_TEMPLATE_PATH = os.path.join(BASE_DIR, "nginx", "page-watch-ws.conf.template")
+NGINX_TARGET_PATH = "/etc/nginx/conf.d/page-watch-ws.conf"
 WATCH_SERVICE = "page-watch.service"
 WS_SERVICE = "page-watch-ws.service"
 INSTALL_SCRIPT_PATH = "/opt/page-watch/install.sh"
@@ -27,8 +29,9 @@ DEFAULT_CONFIG = {
     "webhook_url": "http://127.0.0.1:8765/webhook",
     "webhook_token": "",
     "ws_token": "",
-    "ws_host": "0.0.0.0",
+    "ws_host": "127.0.0.1",
     "ws_port": 8765,
+    "domain": "",
 }
 
 HEADERS = {
@@ -208,6 +211,39 @@ def get_service_status(service_name: str) -> str:
     return status or "未知"
 
 
+def apply_nginx_proxy(cfg: dict) -> None:
+    domain = str(cfg.get("domain", "")).strip()
+    if not domain:
+        print("请先在菜单中设置反代域名（如 pw-ws.example.com）。")
+        return
+    if not os.path.exists(NGINX_TEMPLATE_PATH):
+        print(f"未找到 Nginx 模板文件: {NGINX_TEMPLATE_PATH}")
+        return
+
+    port = int(cfg.get("ws_port", 8765))
+    with open(NGINX_TEMPLATE_PATH, "r", encoding="utf-8") as f:
+        tpl = f.read()
+
+    rendered = tpl.replace("__DOMAIN__", domain).replace("__WS_PORT__", str(port))
+    os.makedirs(os.path.dirname(NGINX_TARGET_PATH), exist_ok=True)
+    tmp = f"{NGINX_TARGET_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(rendered)
+    os.replace(tmp, NGINX_TARGET_PATH)
+
+    test_res = subprocess.run(["nginx", "-t"], capture_output=True, text=True)
+    if test_res.returncode != 0:
+        print("Nginx 配置语法校验失败：\n" + (test_res.stderr or test_res.stdout))
+        return
+
+    reload_res = subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, text=True)
+    if reload_res.returncode == 0:
+        print(f"Nginx 反代配置已写入并重载成功！域名: {domain} -> 127.0.0.1:{port}")
+        print("如需开启 HTTPS/WSS，请确保 80/443 端口已放行并执行 certbot 配置证书。")
+    else:
+        print("Nginx 重载失败：\n" + (reload_res.stderr or reload_res.stdout))
+
+
 def pause() -> None:
     input("\n按回车键返回菜单...")
 
@@ -219,19 +255,21 @@ def interactive_menu() -> None:
         url_display = cfg["url"] if cfg["url"] else "未设置"
         hook_display = cfg["webhook_url"] if cfg["webhook_url"] else "未设置"
         sel_display = cfg["selector"] if cfg["selector"] else "自动提取正文"
+        domain_display = cfg["domain"] if cfg["domain"] else "未设置"
 
-        print("=" * 50)
-        print("         网页通知监控与推送面板 (Page Watch)")
-        print("=" * 50)
+        print("=" * 52)
+        print("          网页通知监控与推送面板 (Page Watch)")
+        print("=" * 52)
         print(f"  监控网址   : {url_display}")
         print(f"  推送地址   : {hook_display}")
         print(f"  检测间隔   : {cfg['interval_seconds']} 秒")
         print(f"  提取规则   : {sel_display}")
-        print(f"  WebSocket  : {cfg['ws_host']}:{cfg['ws_port']} (/ws)")
+        print(f"  反代域名   : {domain_display}")
+        print(f"  WS 监听    : {cfg['ws_host']}:{cfg['ws_port']} (/ws)")
         print(f"  WS 鉴权码  : {cfg['ws_token']}")
         print(f"  检测服务   : {get_service_status(WATCH_SERVICE)}")
         print(f"  推送服务   : {get_service_status(WS_SERVICE)}")
-        print("-" * 50)
+        print("-" * 52)
         print("  1. 设定监控网址与检测间隔")
         print("  2. 设定推送回调地址 (Webhook) 与重置密钥")
         print("  3. 设定提取规则 (CSS 选择器，可选)")
@@ -239,11 +277,12 @@ def interactive_menu() -> None:
         print("  5. 停止 监控与推送双服务")
         print("  6. 查看实时检测/推送日志 (Ctrl+C 返回)")
         print("  7. 立即测试抓取一次")
-        print("  8. 从 GitHub 更新仓库脚本并重启服务")
+        print("  8. 设定反代域名并应用 Nginx 配置")
+        print("  9. 从 GitHub 更新仓库脚本并重启服务")
         print("  0. 退出菜单")
-        print("=" * 50)
+        print("=" * 52)
 
-        choice = input("请输入选项 [0-8]: ").strip()
+        choice = input("请输入选项 [0-9]: ").strip()
 
         if choice == "1":
             new_url = input("请输入要监控的完整网址 (https://...): ").strip()
@@ -311,6 +350,14 @@ def interactive_menu() -> None:
             pause()
 
         elif choice == "8":
+            new_domain = input(f"请输入反代子域名 [当前 {domain_display}]: ").strip()
+            if new_domain:
+                cfg["domain"] = new_domain
+                save_config(cfg)
+            apply_nginx_proxy(cfg)
+            pause()
+
+        elif choice == "9":
             if os.path.exists(INSTALL_SCRIPT_PATH):
                 print("正在执行更新脚本...\n")
                 subprocess.run(["bash", INSTALL_SCRIPT_PATH], check=False)
