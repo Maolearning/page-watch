@@ -6,10 +6,12 @@ RAW_URL="https://raw.githubusercontent.com/${REPO_PATH}"
 INSTALL_DIR="/opt/page-watch"
 PIP_MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple"
 
-# 公共加速前缀列表（按顺序尝试，遇到失效前缀可自行替换）
+# 常见文件加速前缀列表（按顺序尝试；若某天部分失效，可自行增删替换）
 GH_PROXIES=(
+  "https://gh-proxy.com/"
+  "https://github.akams.cn/"
+  "https://ghproxy.homeboyc.cn/"
   "https://ghproxy.net/"
-  "https://mirror.ghproxy.com/"
   ""
 )
 
@@ -25,12 +27,14 @@ download_file() {
     else
       url="${target_url}"
     fi
+    echo "尝试拉取: $url"
     if curl -fsSL --connect-timeout 8 --max-time 25 "$url" -o "$local_path"; then
+      echo "下载成功: ${remote_path}"
       return 0
     fi
   done
 
-  echo "下载失败: ${remote_path}（所有镜像与直连均未成功）" >&2
+  echo "下载失败: ${remote_path}（所有候选节点与直连均未成功）" >&2
   return 1
 }
 
