@@ -1,0 +1,13 @@
+[Unit]
+Description=Page Watch WebSocket Push Gateway
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/page-watch
+ExecStart=/opt/page-watch/.venv/bin/python /opt/page-watch/ws_server.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
