@@ -3,7 +3,7 @@ import json
 import os
 from collections import deque
 from datetime import datetime
-from typing import Deque, Dict, List, Set
+from typing import Deque, List, Set
 
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -13,7 +13,7 @@ BASE_DIR = "/opt/page-watch"
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 HISTORY_PATH = os.path.join(BASE_DIR, "push_history.json")
 
-app = FastAPI(title="Page Watch Push Gateway", version="1.0.0")
+app = FastAPI(title="Page Watch Push Gateway", version="1.1.0")
 
 
 class NoticeItem(BaseModel):
@@ -132,7 +132,6 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
     async with socket_lock:
         active_sockets.add(websocket)
 
-    # 连接建立后主动发送最近 10 条历史记录，便于客户端对齐状态
     recent = list(history_queue)[-10:]
     if recent:
         try:
@@ -156,6 +155,6 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
 
 if __name__ == "__main__":
     cfg = load_config()
-    host = str(cfg.get("ws_host", "0.0.0.0")).strip() or "0.0.0.0"
+    host = str(cfg.get("ws_host", "127.0.0.1")).strip() or "127.0.0.1"
     port = int(cfg.get("ws_port", 8765))
     uvicorn.run(app, host=host, port=port, log_level="info")
