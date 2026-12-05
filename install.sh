@@ -1,19 +1,49 @@
 #!/usr/bin/env bash
 set -e
 
-REPO_RAW="https://raw.githubusercontent.com/你的用户名/page-watch/main"
+REPO_PATH="Maolearning/page-watch/main"
+RAW_URL="https://raw.githubusercontent.com/${REPO_PATH}"
 INSTALL_DIR="/opt/page-watch"
+PIP_MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple"
+
+# 公共加速前缀列表（按顺序尝试，遇到失效前缀可自行替换）
+GH_PROXIES=(
+  "https://ghproxy.net/"
+  "https://mirror.ghproxy.com/"
+  ""
+)
+
+download_file() {
+  local remote_path="$1"
+  local local_path="$2"
+  local target_url="${RAW_URL}/${remote_path}"
+
+  for prefix in "${GH_PROXIES[@]}"; do
+    local url
+    if [ -n "$prefix" ]; then
+      url="${prefix}${target_url}"
+    else
+      url="${target_url}"
+    fi
+    if curl -fsSL --connect-timeout 8 --max-time 25 "$url" -o "$local_path"; then
+      return 0
+    fi
+  done
+
+  echo "下载失败: ${remote_path}（所有镜像与直连均未成功）" >&2
+  return 1
+}
 
 apt-get update -y >/dev/null
 apt-get install -y python3 python3-venv python3-pip curl >/dev/null
 
 mkdir -p "$INSTALL_DIR"
-curl -fsSL "$REPO_RAW/menu.py" -o "$INSTALL_DIR/menu.py"
-curl -fsSL "$REPO_RAW/page-watch.service" -o "/etc/systemd/system/page-watch.service"
+download_file "menu.py" "$INSTALL_DIR/menu.py"
+download_file "page-watch.service" "/etc/systemd/system/page-watch.service"
 
 python3 -m venv "$INSTALL_DIR/.venv"
-"$INSTALL_DIR/.venv/bin/pip" install --upgrade pip >/dev/null
-"$INSTALL_DIR/.venv/bin/pip" install requests beautifulsoup4 >/dev/null
+"$INSTALL_DIR/.venv/bin/pip" install --upgrade pip -i "$PIP_MIRROR" >/dev/null
+"$INSTALL_DIR/.venv/bin/pip" install -i "$PIP_MIRROR" requests beautifulsoup4 >/dev/null
 
 cat <<'EOF' > /usr/local/bin/pw
 #!/usr/bin/env bash
