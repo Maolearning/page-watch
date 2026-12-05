@@ -22,7 +22,7 @@
 Run on your Linux VPS (replace `YOUR_USER/page-watch` with your repository path):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YOUR_USER/page-watch/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Maolearning/page-watch/main/install.sh | bash
 ```
 
 ---
